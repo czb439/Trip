@@ -1,0 +1,1480 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>旅行像素地图</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect width=%2216%22 height=%2216%22 fill=%22%23306850%22/><rect x=%223%22 y=%222%22 width=%224%22 height=%224%22 fill=%22%23f8f8f2%22/><rect x=%229%22 y=%222%22 width=%224%22 height=%224%22 fill=%22%23f8f8f2%22/><rect x=%222%22 y=%228%22 width=%2212%22 height=%226%22 fill=%22%23e8a030%22/></svg>">
+<script src="/static/vendor/d3.v7.8.5.min.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap');
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+
+:root {
+  --bg: #1a1c2c;
+  --bg2: #262b44;
+  --panel: #333c57;
+  --text: #f4f4f4;
+  --text2: #b8c7e0;
+  --green: #38b764;
+  --green2: #257953;
+  --blue: #29adff;
+  --blue2: #1d6fa5;
+  --red: #ff004d;
+  --orange: #ffa300;
+  --yellow: #ffec27;
+  --purple: #7e2553;
+  --pink: #ff77a8;
+  --skin: #ffccaa;
+  --border: #566c86;
+  --shadow: #0d0e15;
+  --pixel: 'Silkscreen', 'Courier New', monospace;
+  --pixel-cn: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif;
+}
+
+body {
+  font-family: var(--pixel-cn);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  image-rendering: pixelated;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Pixel border mixin */
+.pixel-border {
+  border: 3px solid var(--border);
+  box-shadow: 
+    inset -3px -3px 0 0 var(--shadow),
+    inset 3px 3px 0 0 rgba(255,255,255,0.1),
+    3px 3px 0 0 var(--shadow);
+}
+
+/* Scanline effect */
+body::after {
+  content: '';
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0,0,0,0.03) 2px,
+    rgba(0,0,0,0.03) 4px
+  );
+  pointer-events: none;
+  z-index: 9999;
+}
+
+/* ── Header ── */
+.header {
+  background: var(--bg2);
+  padding: 12px 20px;
+  border-bottom: 4px solid var(--border);
+  position: sticky; top: 0; z-index: 100;
+  image-rendering: pixelated;
+}
+
+.header-top {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;
+}
+
+.header h1 {
+  font-family: var(--pixel);
+  font-size: 18px;
+  color: var(--yellow);
+  text-shadow: 2px 2px 0 var(--shadow);
+  letter-spacing: 1px;
+}
+
+.header h1 .sub {
+  font-family: var(--pixel-cn);
+  font-size: 14px;
+  color: var(--text2);
+  margin-left: 8px;
+  text-shadow: none;
+}
+
+.header-actions { display: flex; align-items: center; gap: 10px; }
+.user-menu {
+  display: none; align-items: center; gap: 6px;
+  font-family: var(--pixel); font-size: 9px; color: var(--text2);
+}
+.user-menu.show { display: flex; }
+.user-name { color: var(--green); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logout-btn {
+  border: 2px solid var(--border); background: var(--panel); color: var(--text2);
+  padding: 5px 8px; cursor: pointer; font-family: var(--pixel); font-size: 8px;
+}
+.logout-btn:hover { border-color: var(--red); color: var(--red); }
+
+.search-box { position: relative; width: 240px; }
+.search-box input {
+  width: 100%; padding: 6px 12px 6px 28px;
+  background: var(--panel); border: 2px solid var(--border);
+  color: var(--text); font-family: var(--pixel-cn); font-size: 12px;
+  outline: none; image-rendering: pixelated;
+}
+.search-box input:focus { border-color: var(--blue); }
+.search-box::before {
+  content: "⌕"; position: absolute; left: 8px; top: 50%;
+  transform: translateY(-50%); color: var(--text2); font-size: 14px;
+}
+.search-results {
+  position: absolute; top: calc(100% + 2px); left: 0; right: 0;
+  background: var(--panel); border: 2px solid var(--border);
+  max-height: 280px; overflow-y: auto; display: none; z-index: 200;
+}
+.search-results.show { display: block; }
+.search-result-item {
+  padding: 8px 12px; cursor: pointer; font-size: 12px;
+  border-bottom: 1px solid var(--bg);
+  display: flex; justify-content: space-between; align-items: center;
+}
+.search-result-item:hover { background: var(--green2); }
+.search-result-item .badge { font-size: 10px; color: var(--text2); }
+
+/* ── Account screen ── */
+body.auth-pending .header, body.auth-pending .main-container { visibility: hidden; }
+.auth-screen {
+  position: fixed; inset: 0; z-index: 20000; display: grid; place-items: center;
+  padding: 20px; background:
+    radial-gradient(circle at 20% 15%, rgba(41,173,255,.13), transparent 34%),
+    radial-gradient(circle at 80% 82%, rgba(56,183,100,.14), transparent 38%),
+    var(--bg);
+}
+.auth-screen.hidden { display: none; }
+.auth-panel {
+  width: min(430px, 100%); padding: 26px; background: var(--bg2);
+  border: 4px solid var(--border); box-shadow: 8px 8px 0 var(--shadow);
+}
+.auth-logo { font-family: var(--pixel); color: var(--yellow); font-size: 19px; text-shadow: 2px 2px 0 var(--shadow); }
+.auth-subtitle { color: var(--text2); font-size: 12px; margin: 7px 0 20px; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-bottom: 18px; }
+.auth-tab {
+  border: 2px solid var(--border); background: var(--panel); color: var(--text2);
+  padding: 9px; cursor: pointer; font-family: var(--pixel); font-size: 9px;
+}
+.auth-tab.active { border-color: var(--green); background: var(--green2); color: var(--text); }
+.auth-field { display: grid; gap: 5px; margin-bottom: 12px; }
+.auth-field label { color: var(--text2); font-family: var(--pixel); font-size: 9px; }
+.auth-field input {
+  width: 100%; border: 2px solid var(--border); background: var(--bg); color: var(--text);
+  padding: 11px 12px; outline: none; font-family: var(--pixel-cn); font-size: 14px;
+}
+.auth-field input:focus { border-color: var(--blue); }
+.auth-submit {
+  width: 100%; border: 3px solid var(--green2); background: var(--green); color: var(--bg);
+  padding: 11px; margin-top: 4px; cursor: pointer; font-family: var(--pixel); font-size: 10px;
+  box-shadow: 3px 3px 0 var(--shadow);
+}
+.auth-submit:disabled { opacity: .55; cursor: wait; }
+.auth-error { min-height: 21px; margin-top: 12px; color: var(--red); font-size: 12px; }
+.auth-note { margin-top: 14px; color: var(--text2); font-size: 10px; line-height: 1.7; }
+
+/* ── Stats ── */
+.stats-bar { display: flex; gap: 4px; flex-wrap: wrap; }
+.stat-chip {
+  padding: 4px 10px; background: var(--panel);
+  border: 2px solid var(--border); cursor: pointer;
+  font-family: var(--pixel); font-size: 10px; color: var(--text2);
+  display: flex; align-items: center; gap: 4px;
+  transition: all 0.1s; image-rendering: pixelated;
+}
+.stat-chip:hover { border-color: var(--green); color: var(--green); }
+.stat-chip .num { color: var(--yellow); font-weight: 700; }
+
+/* ── Layout ── */
+.main-container { display: flex; flex: 1; min-height: 0; }
+
+.sidebar {
+  width: 260px; background: var(--bg2);
+  border-right: 4px solid var(--border);
+  overflow-y: auto; flex-shrink: 0;
+}
+.sidebar-header {
+  padding: 10px 14px; border-bottom: 2px solid var(--border);
+  font-family: var(--pixel); font-size: 10px; color: var(--green);
+  text-transform: uppercase; letter-spacing: 2px;
+  background: var(--panel); position: sticky; top: 0; z-index: 10;
+}
+.province-item { border-bottom: 1px solid var(--bg); }
+.province-header {
+  padding: 8px 12px; cursor: pointer;
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 12px; transition: background 0.1s;
+}
+.province-header:hover { background: var(--panel); }
+.province-header.active { background: var(--green2); color: var(--green); }
+.province-header .arrow { font-size: 10px; color: var(--text2); transition: transform 0.2s; }
+.province-header.expanded .arrow { transform: rotate(90deg); color: var(--green); }
+.province-progress {
+  font-family: var(--pixel); font-size: 9px; color: var(--text2);
+  margin-left: auto; margin-right: 6px;
+}
+.province-progress .has-visit { color: var(--green); }
+
+.city-list { display: none; padding: 2px 0; background: var(--bg); }
+.city-list.show { display: block; }
+.city-item {
+  padding: 6px 12px 6px 28px; cursor: pointer; font-size: 11px;
+  color: var(--text2); display: flex; align-items: center; gap: 5px;
+}
+.city-item:hover { background: var(--panel); color: var(--green); }
+.city-item.active { background: var(--green2); color: var(--green); }
+.city-item .vdot {
+  width: 6px; height: 6px; background: var(--green);
+  image-rendering: pixelated; flex-shrink: 0;
+}
+.city-item .spot-count { margin-left: auto; font-family: var(--pixel); font-size: 9px; color: var(--border); }
+
+/* ── Content ── */
+.content { flex: 1; min-width: 0; overflow-y: auto; padding: 16px; background: var(--bg); }
+
+.sidebar-toggle, .sidebar-backdrop { display: none; }
+
+.tab-nav {
+  display: flex; gap: 2px; margin-bottom: 16px;
+  background: var(--bg2); padding: 2px; border: 2px solid var(--border);
+  width: fit-content;
+}
+.tab-btn {
+  padding: 6px 14px; border: none; background: transparent;
+  cursor: pointer; font-family: var(--pixel); font-size: 10px;
+  color: var(--text2); transition: all 0.1s;
+}
+.tab-btn:hover { color: var(--text); }
+.tab-btn.active { background: var(--green); color: var(--bg); }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+/* ── Map ── */
+.map-container {
+  background: #0a1628; border: 4px solid var(--border);
+  position: relative; min-height: 480px; overflow: hidden;
+  image-rendering: pixelated;
+}
+.map-container > svg { cursor: grab; display: block; width: 100%; height: auto; }
+.map-container > svg:active { cursor: grabbing; }
+
+.map-overlay {
+  position: absolute; top: 12px; left: 12px;
+  background: var(--panel); border: 3px solid var(--border);
+  padding: 10px 14px; font-size: 11px; z-index: 5;
+  box-shadow: 3px 3px 0 var(--shadow);
+}
+.map-overlay .title {
+  font-family: var(--pixel); font-size: 11px;
+  color: var(--yellow); margin-bottom: 4px;
+}
+.map-overlay .progress-text { color: var(--text2); font-size: 11px; margin-bottom: 4px; }
+.map-overlay .progress-bar {
+  background: var(--bg); height: 8px; border: 2px solid var(--border);
+  overflow: hidden;
+}
+.map-overlay .progress-fill {
+  background: var(--green); height: 100%;
+  image-rendering: pixelated;
+  transition: width 0.5s;
+}
+
+.map-legend {
+  position: absolute; bottom: 12px; right: 12px;
+  background: var(--panel); border: 3px solid var(--border);
+  padding: 8px 12px; font-size: 10px; z-index: 5;
+  box-shadow: 3px 3px 0 var(--shadow);
+}
+.map-legend-item {
+  display: flex; align-items: center; gap: 6px; margin-bottom: 3px;
+  color: var(--text2);
+}
+.map-legend-item:last-child { margin-bottom: 0; }
+
+.zoom-controls {
+  position: absolute; bottom: 12px; left: 12px;
+  display: flex; flex-direction: column; gap: 0; z-index: 5;
+}
+.zoom-btn {
+  width: 28px; height: 28px; border: 2px solid var(--border);
+  background: var(--panel); color: var(--text);
+  cursor: pointer; font-family: var(--pixel); font-size: 14px;
+  display: flex; align-items: center; justify-content: center;
+}
+.zoom-btn:hover { background: var(--green); color: var(--bg); }
+.zoom-btn:first-child { border-bottom: none; }
+
+/* ── Visited city star markers ── */
+.visited-star {
+  cursor: pointer;
+}
+
+/* ── Cards ── */
+.city-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px;
+}
+.city-card {
+  background: var(--panel); border: 3px solid var(--border);
+  padding: 12px; cursor: pointer; transition: all 0.1s;
+  position: relative;
+  box-shadow: 3px 3px 0 var(--shadow);
+}
+.city-card:hover { border-color: var(--green); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--shadow); }
+.city-card.visited { border-color: var(--green); }
+.city-card .city-name { font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+.city-card .city-info { font-size: 10px; color: var(--text2); font-family: var(--pixel); }
+.city-card .visit-badge {
+  position: absolute; top: 6px; right: 6px;
+  font-family: var(--pixel); font-size: 10px; color: var(--green);
+}
+
+/* ── Detail ── */
+.city-detail { display: none; }
+.city-detail.active { display: block; }
+.detail-header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.back-btn {
+  padding: 6px 14px; background: var(--panel);
+  border: 2px solid var(--border); cursor: pointer;
+  font-family: var(--pixel); font-size: 10px; color: var(--text2);
+}
+.back-btn:hover { border-color: var(--green); color: var(--green); }
+.detail-title { font-size: 20px; font-weight: 700; }
+.detail-title .ptag { font-size: 12px; color: var(--text2); margin-left: 6px; }
+.visit-btn {
+  padding: 6px 18px; background: var(--panel);
+  border: 2px solid var(--green); color: var(--green);
+  cursor: pointer; font-family: var(--pixel); font-size: 10px;
+  margin-left: auto;
+}
+.visit-btn:hover { background: var(--green2); }
+.visit-btn.visited { background: var(--green); color: var(--bg); }
+
+.section {
+  background: var(--panel); border: 3px solid var(--border);
+  padding: 12px; margin-bottom: 12px;
+  box-shadow: 3px 3px 0 var(--shadow);
+}
+.section h3 {
+  font-size: 13px; font-weight: 600; margin-bottom: 8px;
+  display: flex; align-items: center; gap: 6px; color: var(--yellow);
+  font-family: var(--pixel);
+}
+.detail-section-title {
+  font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--yellow);
+  font-family: var(--pixel); display: flex; align-items: center; gap: 6px;
+}
+.detail-section-title > span:first-child { white-space: nowrap; }
+.section textarea {
+  width: 100%; background: var(--bg); border: 2px solid var(--border);
+  padding: 8px; font-size: 12px; font-family: var(--pixel-cn);
+  color: var(--text); resize: vertical; min-height: 50px; outline: none;
+}
+.section textarea:focus { border-color: var(--blue); }
+.level-filter { display: flex; gap: 2px; margin-left: 8px; }
+.level-btn {
+  padding: 2px 8px; background: var(--bg); border: 1px solid var(--border);
+  font-size: 9px; font-family: var(--pixel); cursor: pointer; color: var(--text2);
+}
+.level-btn:hover, .level-btn.active { background: var(--green); color: var(--bg); border-color: var(--green); }
+
+/* ── Spots ── */
+.spot-card {
+  background: var(--panel); border: 2px solid var(--border);
+  padding: 8px 12px; margin-bottom: 4px;
+}
+.spot-card:hover { border-color: var(--green); }
+.spot-card.visited { border-left: 4px solid var(--green); }
+.spot-main { display: flex; align-items: center; gap: 8px; }
+.spot-name { font-weight: 500; font-size: 13px; flex: 1; }
+.spot-level {
+  padding: 1px 6px; font-family: var(--pixel);
+  font-size: 9px; font-weight: 600;
+}
+.spot-level.level-5a { background: var(--orange); color: var(--bg); }
+.spot-level.level-4a { background: var(--blue); color: var(--bg); }
+.spot-level.level-3a { background: var(--green); color: var(--bg); }
+.spot-visit-btn {
+  padding: 3px 10px; background: var(--bg); border: 1px solid var(--border);
+  cursor: pointer; font-family: var(--pixel); font-size: 9px; color: var(--text2);
+}
+.spot-visit-btn:hover { border-color: var(--green); color: var(--green); }
+.spot-visit-btn.visited { background: var(--green); color: var(--bg); border-color: var(--green); }
+.spot-photo-btn {
+  padding: 3px 8px; background: var(--bg); border: 1px solid var(--border);
+  cursor: pointer; font-family: var(--pixel); font-size: 9px; color: var(--text2);
+}
+.spot-photo-btn:hover { border-color: var(--blue); color: var(--blue); }
+.spot-photos { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.spot-thumb {
+  width: 52px; height: 52px; object-fit: cover; cursor: pointer;
+  border: 2px solid var(--border); image-rendering: pixelated;
+}
+.spot-thumb:hover { border-color: var(--yellow); }
+
+/* ── Restaurants ── */
+.rest-card {
+  background: var(--panel); border: 2px solid var(--border);
+  padding: 10px 12px; margin-bottom: 6px;
+}
+.rest-card:hover { border-color: var(--orange); }
+.rest-top { display: flex; align-items: flex-start; gap: 8px; }
+.rest-info { flex: 1; }
+.rest-name { font-weight: 600; font-size: 14px; }
+.rest-meta { font-size: 11px; color: var(--text2); margin-top: 2px; }
+.rest-meta span { margin-right: 8px; }
+.rest-cat {
+  padding: 1px 6px; background: var(--orange); color: var(--bg);
+  font-family: var(--pixel); font-size: 9px;
+}
+.rest-stars { color: var(--yellow); font-size: 12px; }
+.rest-photos { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+.rest-thumb {
+  width: 56px; height: 56px; object-fit: cover; cursor: pointer;
+  border: 2px solid var(--border); image-rendering: pixelated;
+}
+.rest-thumb:hover { border-color: var(--yellow); }
+.rest-actions { display: flex; gap: 4px; align-items: center; }
+.rest-desc { font-size: 11px; color: var(--text2); margin-top: 3px; }
+
+.add-rest-form {
+  background: var(--bg); border: 2px dashed var(--border); padding: 12px; margin-bottom: 8px;
+}
+.add-rest-form.show { border-style: solid; border-color: var(--green); }
+.form-row { display: flex; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+.form-row input, .form-row select, .form-row textarea {
+  padding: 5px 10px; background: var(--panel); border: 2px solid var(--border);
+  font-size: 11px; font-family: var(--pixel-cn); color: var(--text);
+  outline: none; flex: 1; min-width: 0;
+}
+.form-row input:focus, .form-row select:focus, .form-row textarea:focus { border-color: var(--blue); }
+.form-row textarea { flex-basis: 100%; resize: vertical; min-height: 35px; }
+.form-btn {
+  padding: 5px 14px; border: 2px solid var(--border);
+  font-family: var(--pixel); font-size: 10px; cursor: pointer;
+}
+.form-btn.primary { background: var(--green); color: var(--bg); border-color: var(--green); }
+.form-btn.primary:hover { background: var(--green2); }
+.form-btn.ghost { background: var(--panel); color: var(--text2); }
+.form-btn.ghost:hover { border-color: var(--text); }
+
+/* ── Photos ── */
+.photo-upload {
+  border: 3px dashed var(--border); padding: 20px;
+  text-align: center; cursor: pointer; background: var(--bg2);
+  margin-bottom: 8px;
+}
+.photo-upload:hover { border-color: var(--green); background: var(--panel); }
+.photo-upload.dragover { border-color: var(--green); background: var(--panel); }
+.photo-upload-icon { font-size: 24px; margin-bottom: 4px; }
+.photo-upload-text { color: var(--text2); font-size: 11px; }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+.photo-card {
+  position: relative; aspect-ratio: 1; overflow: hidden;
+  border: 2px solid var(--border); cursor: pointer;
+  image-rendering: pixelated;
+}
+.photo-card img { width: 100%; height: 100%; object-fit: cover; }
+.photo-card:hover img { opacity: 0.8; }
+.photo-card .photo-caption {
+  position: absolute; bottom: 0; left: 0; right: 0;
+  padding: 4px 8px; background: rgba(0,0,0,0.7);
+  color: var(--text); font-size: 10px;
+}
+.photo-card .photo-delete {
+  position: absolute; top: 4px; right: 4px;
+  width: 18px; height: 18px; background: var(--red);
+  color: white; border: none; cursor: pointer;
+  font-size: 10px; display: none;
+  align-items: center; justify-content: center;
+}
+.photo-card:hover .photo-delete { display: flex; }
+
+.all-photos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.all-photo-card {
+  background: var(--panel); border: 2px solid var(--border); overflow: hidden;
+}
+.all-photo-card img { width: 100%; aspect-ratio: 1; object-fit: cover; cursor: pointer; }
+.all-photo-card .photo-meta { padding: 8px; font-size: 11px; }
+.all-photo-card .photo-meta .location { font-weight: 600; color: var(--green); }
+.all-photo-card .photo-meta .date { color: var(--text2); font-family: var(--pixel); font-size: 9px; }
+
+/* ── Visited list ── */
+.visited-list { max-width: 700px; }
+.visited-list h2 { font-size: 16px; margin-bottom: 10px; color: var(--yellow); font-family: var(--pixel); }
+.visited-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; background: var(--panel);
+  border: 2px solid var(--border); margin-bottom: 4px;
+  cursor: pointer;
+}
+.visited-item:hover { border-color: var(--green); }
+.visited-item .vi-name { font-weight: 500; flex: 1; font-size: 13px; }
+.visited-item .vi-meta { font-size: 11px; color: var(--text2); }
+
+/* ── Lightbox ── */
+.lightbox {
+  display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.95); z-index: 1000;
+  align-items: center; justify-content: center;
+}
+.lightbox.show { display: flex; }
+.lightbox img { max-width: 90vw; max-height: 90vh; border: 4px solid var(--border); }
+.lightbox-close {
+  position: absolute; top: 12px; right: 12px;
+  width: 36px; height: 36px; background: var(--red);
+  color: white; border: 3px solid var(--border);
+  cursor: pointer; font-family: var(--pixel); font-size: 16px;
+}
+.lightbox-delete {
+  display: none; position: absolute; top: 12px; right: 58px;
+  min-height: 36px; padding: 0 12px; background: var(--panel);
+  color: var(--red); border: 3px solid var(--border);
+  cursor: pointer; font-family: var(--pixel); font-size: 10px;
+}
+.lightbox-delete.show { display: block; }
+
+.empty-state { text-align: center; padding: 40px 20px; color: var(--text2); }
+.empty-state .icon { font-size: 32px; margin-bottom: 8px; }
+.empty-state .text { font-size: 14px; }
+.loading { text-align: center; padding: 24px; color: var(--text2); font-family: var(--pixel); font-size: 11px; }
+
+.toast {
+  position: fixed; bottom: 16px; left: 50%;
+  transform: translateX(-50%) translateY(60px);
+  background: var(--green); color: var(--bg);
+  padding: 8px 20px; border: 3px solid var(--border);
+  font-family: var(--pixel); font-size: 11px; z-index: 999;
+  transition: transform 0.3s; box-shadow: 3px 3px 0 var(--shadow);
+}
+.toast.show { transform: translateX(-50%) translateY(0); }
+
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border); }
+::-webkit-scrollbar-thumb:hover { background: var(--text2); }
+
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.animate-in { animation: fadeIn 0.2s ease; }
+
+@media (max-width: 768px) {
+  .header { padding: 10px 12px; }
+  .header-top { flex-wrap: wrap; gap: 8px; margin-bottom: 7px; }
+  .header h1 { font-size: 16px; white-space: nowrap; }
+  .header h1 .sub { font-size: 12px; }
+  .header-actions { order: 3; width: 100%; flex-wrap: wrap; }
+  .search-box { width: 100%; flex: 1; }
+  .user-menu { margin-left: auto; }
+  .search-box input { min-height: 40px; font-size: 14px; }
+  .stats-bar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+  .stats-bar::-webkit-scrollbar { display: none; }
+  .stat-chip { flex: 0 0 auto; min-height: 36px; }
+
+  .sidebar {
+    display: block; position: fixed; top: var(--header-height, 132px); bottom: 0; left: 0;
+    width: min(84vw, 320px); z-index: 180; transform: translateX(calc(-100% - 8px));
+    transition: transform 0.2s ease; box-shadow: 6px 0 0 rgba(13,14,21,0.7);
+  }
+  .sidebar.open { transform: translateX(0); }
+  .sidebar-backdrop {
+    position: fixed; inset: var(--header-height, 132px) 0 0; z-index: 170;
+    background: rgba(13,14,21,0.72);
+  }
+  .sidebar-backdrop.show { display: block; }
+
+  .content { padding: 10px; }
+  .tab-nav {
+    width: 100%; margin-bottom: 10px; overflow-x: auto; position: sticky; top: 0;
+    z-index: 30; scrollbar-width: none;
+  }
+  .tab-nav::-webkit-scrollbar { display: none; }
+  .tab-btn, .sidebar-toggle {
+    min-height: 44px; min-width: 60px; flex: 1 1 0; padding: 8px 8px;
+  }
+  .sidebar-toggle {
+    display: block; border: none; background: transparent; color: var(--text2);
+    cursor: pointer; font-family: var(--pixel); font-size: 10px;
+  }
+  .sidebar-toggle:hover, .sidebar-toggle[aria-expanded="true"] { background: var(--blue2); color: var(--text); }
+
+  .map-container { min-height: 500px; border-width: 3px; }
+  .map-overlay { top: 8px; left: 8px; padding: 8px 10px; }
+  .map-legend { right: 8px; bottom: 8px; padding: 6px 8px; max-width: calc(100% - 54px); }
+  .zoom-controls { left: 8px; bottom: 8px; }
+  .zoom-btn { width: 36px; height: 36px; }
+
+  .detail-header { flex-wrap: wrap; gap: 8px; }
+  .detail-title { min-width: 0; flex: 1; font-size: 18px; }
+  .visit-btn { margin-left: 0; min-height: 44px; }
+  .back-btn, .form-btn, .level-btn, .spot-visit-btn, .spot-photo-btn { min-height: 44px; }
+  .level-filter { width: 100%; margin: 6px 0 0; overflow-x: auto; }
+  .detail-section-title { flex-wrap: wrap; }
+  .level-btn { flex: 1; min-width: 54px; }
+  .spot-main { flex-wrap: wrap; }
+  .spot-name { flex-basis: calc(100% - 54px); }
+  .form-row { flex-direction: column; }
+  .form-row input, .form-row select, .form-row textarea { min-height: 44px; flex-basis: auto; }
+  .photo-upload { min-height: 88px; }
+  .all-photos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 420px) {
+  .header h1 .sub { display: none; }
+  .stat-chip { padding: 3px 7px; font-size: 9px; }
+  .tab-btn, .sidebar-toggle { min-width: 0; padding-inline: 5px; font-size: 9px; }
+  .content { padding: 8px; }
+  .map-overlay .title { font-size: 10px; }
+  .map-overlay .progress-text { font-size: 10px; }
+}
+</style>
+</head>
+<body class="auth-pending">
+
+<div class="auth-screen" id="authScreen">
+  <div class="auth-panel">
+    <div class="auth-logo">PIXEL TRAVEL</div>
+    <div class="auth-subtitle">登录你的旅行账户，不同账户的数据互不影响。</div>
+    <div class="auth-tabs">
+      <button class="auth-tab active" id="loginTab" type="button" onclick="setAuthMode('login')">SIGN IN</button>
+      <button class="auth-tab" id="registerTab" type="button" onclick="setAuthMode('register')">CREATE</button>
+    </div>
+    <form id="authForm" onsubmit="submitAuth(event)">
+      <div class="auth-field" id="displayNameField" style="display:none">
+        <label for="authDisplayName">DISPLAY NAME / 昵称</label>
+        <input id="authDisplayName" type="text" maxlength="80" autocomplete="name" placeholder="旅行者昵称">
+      </div>
+      <div class="auth-field">
+        <label for="authEmail">EMAIL / 邮箱（不区分大小写）</label>
+        <input id="authEmail" type="email" maxlength="320" autocomplete="email" required placeholder="you@example.com">
+      </div>
+      <div class="auth-field">
+        <label for="authPassword">PASSWORD / 密码</label>
+        <input id="authPassword" type="password" minlength="8" maxlength="200" autocomplete="current-password" required placeholder="至少 8 位">
+      </div>
+      <button class="auth-submit" id="authSubmit" type="submit">SIGN IN</button>
+      <div class="auth-error" id="authError" role="alert"></div>
+    </form>
+    <div class="auth-note">邮箱账号不区分大小写，密码区分大小写。个人数据保存到当前网站连接的云数据库。</div>
+  </div>
+</div>
+
+<header class="header">
+  <div class="header-top">
+    <h1>PIXEL TRAVEL<span class="sub">旅行足迹</span></h1>
+    <div class="header-actions">
+      <div class="search-box">
+        <input type="text" id="searchInput" placeholder="搜索..." autocomplete="off">
+        <div class="search-results" id="searchResults"></div>
+      </div>
+      <div class="user-menu" id="userMenu">
+        <span class="user-name" id="userName"></span>
+        <button class="logout-btn" type="button" onclick="logout()">LOG OUT</button>
+      </div>
+    </div>
+  </div>
+  <div class="stats-bar" id="statsBar">
+    <button class="stat-chip" onclick="showVisitedCities()">CITY <span class="num" id="statCities">0</span>/<span id="statTotalCities">0</span></button>
+    <button class="stat-chip" onclick="showTab('overview')">MAP <span class="num" id="statProvinces">0</span>/<span id="statTotalProvinces">0</span></button>
+    <button class="stat-chip" onclick="showVisitedSpots()">SPOT <span class="num" id="statSpots">0</span></button>
+    <button class="stat-chip" onclick="showAllRestaurants()">FOOD <span class="num" id="statRest">0</span></button>
+    <button class="stat-chip" onclick="showAllPhotos()">PIC <span class="num" id="statPhotos">0</span></button>
+  </div>
+</header>
+
+<div class="main-container">
+  <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">▸ PROVINCES</div>
+    <div id="provinceList"></div>
+  </aside>
+
+  <main class="content" id="content">
+    <div class="tab-nav" id="tabNav">
+      <button class="sidebar-toggle" id="sidebarToggle" aria-expanded="false" aria-controls="sidebar" onclick="toggleSidebar()">☰ AREA</button>
+      <button class="tab-btn active" data-tab="overview">🗺 MAP</button>
+      <button class="tab-btn" data-tab="cities">🏙 CITY</button>
+      <button class="tab-btn" data-tab="food">🍜 FOOD</button>
+      <button class="tab-btn" data-tab="photos">📷 PIC</button>
+    </div>
+
+    <div class="tab-panel active" id="tab-overview">
+      <div class="map-container" id="mapContainer"><div class="loading">LOADING...</div></div>
+    </div>
+    <div class="tab-panel" id="tab-cities"><div class="city-grid" id="cityGrid"></div></div>
+    <div class="tab-panel" id="tab-food"><div id="foodList"></div></div>
+    <div class="tab-panel" id="tab-photos"><div class="all-photos-grid" id="allPhotosGrid"></div></div>
+
+    <div class="city-detail" id="cityDetail">
+      <div class="detail-header">
+        <button class="back-btn" onclick="closeCityDetail()">◀ BACK</button>
+        <div class="detail-title" id="detailTitle"></div>
+        <button class="visit-btn" id="detailVisitBtn" onclick="toggleCityVisit()">MARK</button>
+      </div>
+      <div class="section">
+        <h3>✎ NOTES</h3>
+        <textarea id="detailNotes" placeholder="..." oninput="saveNotes()"></textarea>
+      </div>
+      <div>
+        <h3 class="detail-section-title">
+          <span>★ SPOTS</span>
+          <div class="level-filter">
+            <button class="level-btn active" data-level="all" onclick="filterSpots('all')">ALL</button>
+            <button class="level-btn" data-level="5A" onclick="filterSpots('5A')">5A</button>
+            <button class="level-btn" data-level="4A" onclick="filterSpots('4A')">4A</button>
+            <button class="level-btn" data-level="3A" onclick="filterSpots('3A')">3A</button>
+          </div>
+        </h3>
+        <div id="spotsList"></div>
+      </div>
+      <div style="margin-top:12px;">
+        <h3 class="detail-section-title">
+          <span>🍜 FOOD</span>
+          <button class="form-btn ghost" style="font-size:9px;padding:2px 8px;margin-left:6px;" onclick="toggleAddRest()">+ ADD</button>
+        </h3>
+        <div class="add-rest-form" id="addRestForm" style="display:none;">
+          <div class="form-row">
+            <input type="text" id="restName" placeholder="店名 *">
+            <select id="restCategory">
+              <option value="">分类</option>
+              <option>火锅</option><option>烧烤</option><option>小吃</option>
+              <option>甜品</option><option>咖啡</option><option>正餐</option>
+              <option>面食</option><option>海鲜</option><option>快餐</option>
+              <option>日料</option><option>西餐</option><option>其他</option>
+            </select>
+            <input type="text" id="restAddress" placeholder="地址">
+          </div>
+          <div class="form-row">
+            <select id="restRating">
+              <option value="">评分</option>
+              <option value="5">★★★★★</option><option value="4">★★★★</option>
+              <option value="3">★★★</option><option value="2">★★</option>
+              <option value="1">★</option>
+            </select>
+          </div>
+          <div class="form-row"><textarea id="restDesc" placeholder="推荐/备注..." rows="2"></textarea></div>
+          <div style="display:flex;gap:4px;">
+            <button class="form-btn primary" onclick="submitRestaurant()">SAVE</button>
+            <button class="form-btn ghost" onclick="toggleAddRest()">CANCEL</button>
+          </div>
+        </div>
+        <div id="restList"></div>
+      </div>
+      <div style="margin-top:12px;">
+        <h3 class="detail-section-title"><span>📷 PICS</span></h3>
+        <div class="photo-upload" id="photoUpload" onclick="document.getElementById('fileInput').click()">
+          <div class="photo-upload-icon">📸</div>
+          <div class="photo-upload-text">CLICK / DRAG</div>
+        </div>
+        <input type="file" id="fileInput" accept="image/*" multiple style="display:none" onchange="handleFileSelect(event)">
+        <div class="photo-grid" id="photoGrid"></div>
+      </div>
+    </div>
+
+    <div class="city-detail" id="visitedView" style="display:none;">
+      <div class="detail-header">
+        <button class="back-btn" onclick="closeVisitedView()">◀ BACK</button>
+        <div class="detail-title" id="visitedTitle"></div>
+      </div>
+      <div class="visited-list" id="visitedList"></div>
+    </div>
+  </main>
+</div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="照片预览" onclick="closeLightbox()">
+  <button class="lightbox-delete" id="lightboxDelete" onclick="event.stopPropagation();deleteLightboxPhoto()">DELETE</button>
+  <button class="lightbox-close" onclick="closeLightbox()">✕</button>
+  <img id="lightboxImg" src="" alt="照片预览" onclick="event.stopPropagation()">
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const API = '';
+let S = { user: null, authMode: 'login', appInitialized: false, provinces: [], currentCity: null, cityDetail: null, spotFilter: 'all', notesTimer: null, mapCities: [], chinaGeo: null, lightboxPhotoId: null };
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>'"]/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
+  })[ch]);
+}
+
+async function api(p, o = {}) {
+  const r = await fetch(API + p, { credentials: 'same-origin', ...o });
+  let payload = null;
+  try { payload = await r.json(); } catch (_) {}
+  if (!r.ok) {
+    if (r.status === 401 && !p.startsWith('/api/auth/')) showAuth('login');
+    throw new Error(payload?.detail || `HTTP ${r.status}`);
+  }
+  return payload;
+}
+function showToast(m) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200); }
+
+function syncHeaderHeight() {
+  const height = document.querySelector('.header').getBoundingClientRect().height;
+  document.documentElement.style.setProperty('--header-height', `${height}px`);
+}
+
+function toggleSidebar() {
+  const sidebar = document.getElementById('sidebar');
+  const open = !sidebar.classList.contains('open');
+  sidebar.classList.toggle('open', open);
+  document.getElementById('sidebarBackdrop').classList.toggle('show', open);
+  document.getElementById('sidebarToggle').setAttribute('aria-expanded', String(open));
+}
+
+function closeSidebar() {
+  document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('sidebarBackdrop').classList.remove('show');
+  document.getElementById('sidebarToggle').setAttribute('aria-expanded', 'false');
+}
+
+async function init() {
+  syncHeaderHeight();
+  if (document.fonts?.ready) document.fonts.ready.then(syncHeaderHeight);
+  try {
+    const result = await api('/api/auth/me');
+    setCurrentUser(result.user);
+    hideAuth();
+    await initializeApp();
+  } catch(e) {
+    showAuth('login');
+  }
+}
+
+async function initializeApp() {
+  if (!S.appInitialized) {
+    initTabs(); initSearch(); initDragDrop();
+    S.appInitialized = true;
+  }
+  await Promise.all([loadStats(), loadProvinces(), loadMapData()]);
+  await renderMap();
+}
+
+function setAuthMode(mode) {
+  S.authMode = mode;
+  const registering = mode === 'register';
+  document.getElementById('loginTab').classList.toggle('active', !registering);
+  document.getElementById('registerTab').classList.toggle('active', registering);
+  document.getElementById('displayNameField').style.display = registering ? 'grid' : 'none';
+  document.getElementById('authDisplayName').required = registering;
+  document.getElementById('authPassword').autocomplete = registering ? 'new-password' : 'current-password';
+  document.getElementById('authSubmit').textContent = registering ? 'CREATE ACCOUNT' : 'SIGN IN';
+  document.getElementById('authError').textContent = '';
+}
+
+function showAuth(mode = 'login') {
+  document.body.classList.add('auth-pending');
+  document.getElementById('authScreen').classList.remove('hidden');
+  setAuthMode(mode);
+}
+
+function hideAuth() {
+  document.body.classList.remove('auth-pending');
+  document.getElementById('authScreen').classList.add('hidden');
+}
+
+function setCurrentUser(user) {
+  S.user = user;
+  document.getElementById('userName').textContent = user.display_name || user.email;
+  document.getElementById('userMenu').classList.add('show');
+}
+
+async function submitAuth(event) {
+  event.preventDefault();
+  const button = document.getElementById('authSubmit');
+  const error = document.getElementById('authError');
+  button.disabled = true; error.textContent = '';
+  const payload = {
+    email: document.getElementById('authEmail').value.trim(),
+    password: document.getElementById('authPassword').value,
+  };
+  if (S.authMode === 'register') payload.display_name = document.getElementById('authDisplayName').value.trim();
+  try {
+    const result = await api(`/api/auth/${S.authMode}`, {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
+    });
+    setCurrentUser(result.user); hideAuth(); await initializeApp();
+    document.getElementById('authForm').reset();
+  } catch(e) {
+    error.textContent = e.message || '操作失败，请稍后重试';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function logout() {
+  try { await api('/api/auth/logout', {method:'POST'}); } catch (_) {}
+  window.location.reload();
+}
+
+async function loadStats() {
+  try {
+    const s = await api('/api/stats');
+    document.getElementById('statCities').textContent = s.visited_cities;
+    document.getElementById('statTotalCities').textContent = s.total_cities;
+    document.getElementById('statProvinces').textContent = s.visited_provinces;
+    document.getElementById('statTotalProvinces').textContent = s.total_provinces;
+    document.getElementById('statSpots').textContent = s.visited_spots;
+    document.getElementById('statRest').textContent = s.visited_restaurants;
+    document.getElementById('statPhotos').textContent = s.total_photos;
+  } catch(e) {}
+}
+
+async function loadProvinces() {
+  try { S.provinces = await api('/api/provinces'); renderProvinceList(); } catch(e) {}
+}
+
+async function loadMapData() {
+  try { S.mapCities = await api('/api/map/cities'); } catch(e) {}
+}
+
+function renderProvinceList() {
+  const expandedIds = new Set();
+  document.querySelectorAll('.province-header.expanded').forEach(el => {
+    expandedIds.add(el.closest('.province-item').dataset.id);
+  });
+
+  document.getElementById('provinceList').innerHTML = S.provinces.map(p => `
+    <div class="province-item" data-id="${p.id}">
+      <div class="province-header ${expandedIds.has(String(p.id)) ? 'expanded' : ''}" onclick="toggleProvince(${p.id}, this)">
+        <span class="arrow">▸</span><span>${escapeHtml(p.name)}</span>
+        <span class="province-progress">${p.visited_count > 0 ? `<span class="has-visit">${p.visited_count}</span>/${p.city_count}` : `0/${p.city_count}`}</span>
+      </div>
+      <div class="city-list ${expandedIds.has(String(p.id)) ? 'show' : ''}" id="cities-${p.id}"></div>
+    </div>
+  `).join('');
+
+  expandedIds.forEach(pid => {
+    const cl = document.getElementById(`cities-${pid}`);
+    if (cl && !cl.dataset.loaded) {
+      api(`/api/provinces/${pid}`).then(d => {
+        cl.innerHTML = d.cities.map(c => `
+          <div class="city-item" data-id="${c.id}" onclick="openCityDetail(${c.id})">
+            ${c.is_visited ? '<span class="vdot"></span>' : '<span style="width:6px"></span>'}
+            <span>${escapeHtml(c.name)}</span><span class="spot-count">${c.spot_count}</span>
+          </div>
+        `).join('');
+        cl.dataset.loaded = 'true';
+      });
+    }
+  });
+}
+
+async function toggleProvince(id, el) {
+  const cl = document.getElementById(`cities-${id}`);
+  const exp = el.classList.contains('expanded');
+  document.querySelectorAll('.province-header.expanded').forEach(h => { h.classList.remove('expanded'); document.getElementById(`cities-${h.closest('.province-item').dataset.id}`).classList.remove('show'); });
+  if (!exp) {
+    el.classList.add('expanded'); cl.classList.add('show');
+    if (!cl.dataset.loaded) {
+      cl.innerHTML = '<div class="loading">...</div>';
+      try {
+        const d = await api(`/api/provinces/${id}`);
+        cl.innerHTML = d.cities.map(c => `
+          <div class="city-item" data-id="${c.id}" onclick="openCityDetail(${c.id})">
+            ${c.is_visited ? '<span class="vdot"></span>' : '<span style="width:6px"></span>'}
+            <span>${escapeHtml(c.name)}</span><span class="spot-count">${c.spot_count}</span>
+          </div>
+        `).join('');
+        cl.dataset.loaded = 'true';
+      } catch(e) { cl.innerHTML = '<div class="loading">ERR</div>'; }
+    }
+  }
+}
+
+// ── Map with pixel style ──
+async function renderMap() {
+  const container = document.getElementById('mapContainer');
+  if (!window.d3) {
+    container.innerHTML = '<div class="empty-state"><div class="text">MAP ENGINE LOAD ERROR</div></div>';
+    return;
+  }
+  if (!S.chinaGeo) {
+    const mapSources = [
+      '/static/data/china-100000-full.json',
+      'https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json',
+      'https://raw.githubusercontent.com/niconielsen32/China-Map-GeoJSON/main/china.json'
+    ];
+    for (const source of mapSources) {
+      try {
+        const response = await fetch(source);
+        if (!response.ok) throw new Error(response.status);
+        S.chinaGeo = await response.json();
+        break;
+      } catch (_) {}
+    }
+    if (!S.chinaGeo) {
+      container.innerHTML = '<div class="empty-state"><div class="text">MAP LOAD ERROR</div></div>';
+      return;
+    }
+  }
+  const cities = S.mapCities;
+  const visited = cities.filter(c => c.is_visited);
+  const provCount = {};
+  visited.forEach(c => provCount[c.province_name] = (provCount[c.province_name] || 0) + 1);
+
+  const w = container.clientWidth || 900, h = Math.max(500, w * 0.62);
+  const compactMap = w < 600;
+  const proj = d3.geoMercator().center([104, 35]).scale(w * 0.62).translate([w/2, h/2]);
+  const pathGen = d3.geoPath().projection(proj);
+
+  container.innerHTML = '';
+  const svg = d3.select(container).append('svg')
+    .attr('viewBox', `0 0 ${w} ${h}`)
+    .attr('preserveAspectRatio', 'xMidYMid meet')
+    .style('cursor', 'grab');
+
+  // Pixel-style background (ocean - very dark navy)
+  svg.append('rect').attr('width', w).attr('height', h).attr('fill', '#0a1628');
+
+  const mainG = svg.append('g');
+
+  const zoom = d3.zoom()
+    .scaleExtent([1, 12])
+    .translateExtent([[-100, -100], [w + 100, h + 100]])
+    .on('zoom', (event) => {
+      mainG.attr('transform', event.transform);
+      const k = event.transform.k;
+      // Province labels: scale naturally with map, hide small ones when zoomed out
+      mainG.selectAll('.prov-label').each(function() {
+        const isSmall = d3.select(this).attr('data-small') === '1';
+        const isVisited = d3.select(this).attr('data-visited') === '1';
+        const hidden = (isSmall && k < 2.5) || (compactMap && !isVisited && k < 1.8);
+        d3.select(this)
+          .style('display', hidden ? 'none' : null)
+          .attr('font-size', `${(compactMap ? 10 : 12) / k}px`)
+          .attr('stroke-width', 3 / k);
+      });
+      // Stars, dots, borders: constant visual size
+      mainG.selectAll('.visited-star').attr('transform', `scale(${1/k})`);
+      mainG.selectAll('.unvisited-dot').attr('r', 2/k);
+      mainG.selectAll('.prov-path').attr('stroke-width', 4/k);
+    });
+
+  svg.call(zoom);
+
+  // Province fills - give each province a slightly different shade for visual distinction
+  const provShades = ['#6a8fbc','#7298c4','#6e92c0','#7696be','#6890b8','#7a9cc8','#6c94c2','#749ac6','#6a8eba','#7096c0','#6e8eb8','#7898c4','#6c90bc','#7496c2','#6a92be','#7294c0','#7698c6','#6e96c4','#7092bc','#7a9ac8','#6c8eb8','#7498c4','#6e90bc','#7296c2','#6a94be','#769ac6','#7094c0','#6e92be','#7498c2','#6c96c4','#789cc8','#6a90ba','#7294c0','#6e8eba','#7096c2'];
+
+  // Province fills (no stroke - drawn first so borders can overlay)
+  const fillG = mainG.append('g').attr('class','prov-fills');
+  fillG.selectAll('path').data(S.chinaGeo.features).enter().append('path')
+    .attr('d', pathGen)
+    .attr('fill', (d, i) => {
+      const n = d.properties.name, c = provCount[n]||0;
+      if (!c) return provShades[i % provShades.length];
+      const t = Math.min(c/5, 1);
+      return `rgb(${Math.round(110-t*50)},${Math.round(146+t*50)},${Math.round(192-t*90)})`;
+    })
+    .attr('stroke', 'none')
+    .style('cursor','pointer')
+    .on('mouseenter', function(ev,d) {
+      d3.select(this).attr('fill-opacity', 0.8);
+      const n = d.properties.name, c = provCount[n]||0;
+      tooltip.style('display','block').html(`<b style="color:#ffec27">${n}</b><br>${c?'<span style="color:#4ade80">'+c+' 城市已去</span>':'<span style="color:#90b8e0">还没有去过</span>'}`).style('left',(ev.offsetX+12)+'px').style('top',(ev.offsetY-8)+'px');
+    })
+    .on('mousemove', function(ev) { tooltip.style('left',(ev.offsetX+12)+'px').style('top',(ev.offsetY-8)+'px'); })
+    .on('mouseleave', function() { d3.select(this).attr('fill-opacity', 1); tooltip.style('display','none'); });
+
+  // Province borders (no fill - drawn on top of all fills so borders are never covered)
+  const borderG = mainG.append('g').attr('class','prov-borders').style('pointer-events','none');
+  borderG.selectAll('path').data(S.chinaGeo.features).enter().append('path')
+    .attr('class', 'prov-path')
+    .attr('d', pathGen)
+    .attr('fill', 'none')
+    .attr('stroke', '#e0ecf8')
+    .attr('stroke-width', 4)
+    .attr('stroke-linejoin', 'round');
+
+  // China outer coastline (nine-dash line / South China Sea)
+  // The GeoJSON already includes this in the features
+
+  // Tooltip
+  const tooltip = d3.select(container).append('div')
+    .style('position','absolute').style('display','none')
+    .style('background','#333c57').style('border','2px solid #566c86')
+    .style('padding','6px 10px').style('font-size','11px')
+    .style('pointer-events','none').style('z-index','10')
+    .style('color','#f4f4f4').style('font-family','var(--pixel-cn)')
+    .style('box-shadow','2px 2px 0 #0d0e15');
+
+  const cg = mainG.append('g');
+  cities.forEach(c => {
+    const [x,y] = proj([c.lng, c.lat]); if (isNaN(x)||isNaN(y)) return;
+    if (c.is_visited) {
+      // Gold star marker for visited cities
+      const g = cg.append('g')
+        .attr('transform',`translate(${x},${y})`)
+        .style('cursor','pointer')
+        .on('click',()=>openCityDetail(c.id));
+      // Star shape
+      const starSize = 8;
+      const starPoints = [];
+      for (let i = 0; i < 5; i++) {
+        const outerAngle = (i * 72 - 90) * Math.PI / 180;
+        const innerAngle = ((i * 72) + 36 - 90) * Math.PI / 180;
+        starPoints.push(`${Math.cos(outerAngle)*starSize},${Math.sin(outerAngle)*starSize}`);
+        starPoints.push(`${Math.cos(innerAngle)*starSize*0.4},${Math.sin(innerAngle)*starSize*0.4}`);
+      }
+      g.append('polygon')
+        .attr('class','visited-star')
+        .attr('points', starPoints.join(' '))
+        .attr('fill', '#fbbf24')
+        .attr('stroke', '#f59e0b')
+        .attr('stroke-width', 1)
+        .style('filter', 'drop-shadow(0 1px 2px rgba(0,0,0,0.4))');
+      // Tooltip on hover
+      g.append('title').text(c.name);
+    } else {
+      // Simple dot for unvisited cities
+      cg.append('circle')
+        .attr('class','unvisited-dot')
+        .attr('cx', x).attr('cy', y).attr('r', 2)
+        .attr('fill', '#8aa0c4').attr('stroke', '#0a1628').attr('stroke-width', 0.4)
+        .style('cursor','pointer')
+        .on('click',()=>openCityDetail(c.id))
+        .on('mouseenter',function(){d3.select(this).attr('r',5).attr('fill','#29adff');})
+        .on('mouseleave',function(){d3.select(this).attr('r',2).attr('fill','#8aa0c4');})
+        .append('title').text(`${c.name} (${c.spot_count}景区)`);
+    }
+  });
+
+  // Province name labels on map - manual centroid calculation
+  const provLabelG = mainG.append('g').attr('class','prov-labels');
+  const smallProvinces = new Set(['北京市','天津市','上海市','重庆市','海南省','宁夏回族自治区','香港特别行政区','澳门特别行政区']);
+  S.chinaGeo.features.forEach(f => {
+    const name = f.properties.name;
+    const shortName = name.replace(/省$|市$|自治区$|壮族自治区$|回族自治区$|维吾尔自治区$|特别行政区$/,'');
+    const centroid = f.properties.centroid || f.properties.center || d3.geoCentroid(f);
+    const [cx, cy] = proj(centroid);
+    if (isNaN(cx) || isNaN(cy)) return;
+
+    provLabelG.append('text')
+      .attr('class','prov-label')
+      .attr('data-small', smallProvinces.has(name) ? '1' : '0')
+      .attr('data-visited', provCount[name] ? '1' : '0')
+      .attr('x', cx).attr('y', cy)
+      .attr('text-anchor','middle')
+      .attr('dominant-baseline','central')
+      .attr('font-size', compactMap ? '10px' : '12px')
+      .attr('fill', provCount[name] ? '#4ade80' : '#ffffff')
+      .attr('stroke','#0a1628')
+      .attr('stroke-width', 3)
+      .attr('stroke-linejoin','round')
+      .attr('paint-order','stroke')
+      .attr('font-family','var(--pixel-cn)')
+      .attr('font-weight','700')
+      .attr('pointer-events','none')
+      .style('display', (smallProvinces.has(name) || (compactMap && !provCount[name])) ? 'none' : null)
+      .text(shortName);
+  });
+
+  // Zoom controls
+  const zc = document.createElement('div');
+  zc.className = 'zoom-controls';
+  zc.innerHTML = `
+    <button class="zoom-btn" id="zoomIn">+</button>
+    <button class="zoom-btn" id="zoomReset">↺</button>
+    <button class="zoom-btn" id="zoomOut">−</button>
+  `;
+  container.appendChild(zc);
+  document.getElementById('zoomIn').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 1.5);
+  document.getElementById('zoomOut').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 0.67);
+  document.getElementById('zoomReset').onclick = () => svg.transition().duration(300).call(zoom.transform, d3.zoomIdentity);
+
+  // Overlay
+  const ov = document.createElement('div'); ov.className='map-overlay';
+  const pct = cities.length ? Math.round(visited.length/cities.length*100) : 0;
+  const provSet = new Set(visited.map(c=>c.province_name));
+  ov.innerHTML = `<div class="title">▶ QUEST LOG</div><div class="progress-text">${visited.length}/${cities.length} cities · ${provSet.size} provinces</div><div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>`;
+  container.appendChild(ov);
+
+  const lg = document.createElement('div'); lg.className='map-legend';
+  lg.innerHTML = `<div class="map-legend-item"><svg width="16" height="16" viewBox="-10 -10 20 20"><polygon points="0,-8 1.8,-2.8 7.6,-2.8 3,-0.8 4.7,5.2 0,2 -4.7,5.2 -3,-0.8 -7.6,-2.8 -1.8,-2.8" fill="#fbbf24" stroke="#f59e0b" stroke-width="1"/></svg><span>去过的城市</span></div><div class="map-legend-item"><svg width="16" height="16"><circle cx="8" cy="8" r="3" fill="#6a7ea0" stroke="#0a1628" stroke-width="1"/></svg><span>未去的城市</span></div>`;
+  container.appendChild(lg);
+}
+
+// ── City detail ──
+async function openCityDetail(id) {
+  closeSidebar();
+  hideAllViews(); document.getElementById('cityDetail').style.display='block'; document.getElementById('cityDetail').classList.add('active');
+  document.querySelectorAll('.city-item.active').forEach(e=>e.classList.remove('active'));
+  document.querySelectorAll(`.city-item[data-id="${id}"]`).forEach(e=>e.classList.add('active'));
+  try { S.cityDetail = await api(`/api/cities/${id}`); S.currentCity = S.cityDetail; renderCityDetail(); } catch(e) { showToast('LOAD ERROR'); }
+}
+
+function renderCityDetail() {
+  const c = S.cityDetail; if (!c) return;
+  document.getElementById('detailTitle').innerHTML = `${escapeHtml(c.name)} <span class="ptag">${escapeHtml(c.province_name)}</span>`;
+  const btn = document.getElementById('detailVisitBtn');
+  btn.className = `visit-btn ${c.is_visited?'visited':''}`; btn.textContent = c.is_visited ? '✓ DONE' : 'MARK';
+  document.getElementById('detailNotes').value = c.notes || '';
+  renderSpots(c.spots||[]); renderRestaurants(c.restaurants||[]); renderPhotos(c.photos||[]);
+}
+
+function closeCityDetail() {
+  document.getElementById('cityDetail').style.display='none'; document.getElementById('cityDetail').classList.remove('active');
+  showActiveTab(); document.querySelectorAll('.city-item.active').forEach(e=>e.classList.remove('active'));
+  S.currentCity = null;
+}
+
+async function toggleCityVisit() {
+  if (!S.currentCity) return;
+  try {
+    const r = await api(`/api/cities/${S.currentCity.id}/visit`, {method:'PUT'});
+    S.currentCity.is_visited = r.is_visited; S.cityDetail.is_visited = r.is_visited;
+    renderCityDetail(); showToast(r.is_visited ? '✓ MARKED!' : 'UNMARKED'); loadStats(); loadProvinces(); loadMapData().then(()=>renderMap());
+  } catch(e) { showToast('ERROR'); }
+}
+
+function saveNotes() {
+  if (!S.currentCity) return; clearTimeout(S.notesTimer);
+  S.notesTimer = setTimeout(async () => {
+    try { await api(`/api/cities/${S.currentCity.id}`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({notes:document.getElementById('detailNotes').value}) }); } catch(e) {}
+  }, 800);
+}
+
+function renderSpots(spots) {
+  const f = S.spotFilter==='all' ? spots : spots.filter(s=>s.level===S.spotFilter);
+  const el = document.getElementById('spotsList');
+  if (!f.length) { el.innerHTML='<div class="empty-state"><div class="text">NO DATA</div></div>'; return; }
+  el.innerHTML = f.map(s => `<div class="spot-card ${s.is_visited?'visited':''} animate-in">
+    <div class="spot-main">
+      <span class="spot-name">${escapeHtml(s.name)}</span><span class="spot-level level-${s.level.toLowerCase()}">${escapeHtml(s.level)}</span>
+      <label class="spot-photo-btn" title="上传景点照片">+ PIC<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" hidden onchange="uploadSpotPhoto(event,${s.id})"></label>
+      <button class="spot-visit-btn ${s.is_visited?'visited':''}" onclick="toggleSpotVisit(${s.id})">${s.is_visited?'✓':'MARK'}</button>
+    </div>
+    ${s.photos?.length ? `<div class="spot-photos">${s.photos.map(p=>`<img class="spot-thumb" src="${p.url}" onclick="openLightbox('${p.url}',${p.id})" alt="${escapeHtml(p.caption || s.name)}" loading="lazy">`).join('')}</div>` : ''}
+  </div>`).join('');
+}
+function filterSpots(l) { S.spotFilter=l; document.querySelectorAll('.level-btn').forEach(b=>b.classList.toggle('active',b.dataset.level===l)); if(S.cityDetail) renderSpots(S.cityDetail.spots||[]); }
+async function toggleSpotVisit(id) {
+  try { const r=await api(`/api/spots/${id}/visit`,{method:'PUT'}); if(S.cityDetail){const s=S.cityDetail.spots.find(x=>x.id===id);if(s)s.is_visited=r.is_visited;renderSpots(S.cityDetail.spots);} showToast(r.is_visited?'✓':'UNMARKED'); loadStats(); } catch(e){showToast('ERR');}
+}
+
+async function uploadSpotPhoto(ev, spotId) {
+  const file = ev.target.files[0]; if (!file || !S.currentCity) return;
+  const fd = new FormData(); fd.append('file', file); fd.append('city_id', S.currentCity.id); fd.append('spot_id', spotId);
+  try {
+    await api('/api/photos', { method:'POST', body:fd });
+    showToast('✓ UPLOADED');
+    await openCityDetail(S.currentCity.id); loadStats();
+  } catch(e) { showToast(e.message || 'UPLOAD ERROR'); }
+  ev.target.value = '';
+}
+
+function renderRestaurants(rests) {
+  const el = document.getElementById('restList');
+  if (!rests.length) { el.innerHTML='<div style="color:var(--text2);font-size:11px;padding:8px;font-family:var(--pixel);">NO FOOD YET</div>'; return; }
+  el.innerHTML = rests.map(r => `<div class="rest-card animate-in">
+    <div class="rest-top">
+      <div class="rest-info">
+        <div class="rest-name">${escapeHtml(r.name)}</div>
+        <div class="rest-meta">
+          ${r.category?`<span class="rest-cat">${escapeHtml(r.category)}</span>`:''}
+          ${r.rating?`<span class="rest-stars">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</span>`:''}
+          ${r.address?`<span>📍${escapeHtml(r.address)}</span>`:''}
+        </div>
+        ${r.description?`<div class="rest-desc">${escapeHtml(r.description)}</div>`:''}
+      </div>
+      <div class="rest-actions">
+        <label class="form-btn ghost" style="font-size:9px;padding:2px 8px;cursor:pointer;">📷<input type="file" accept="image/*" style="display:none" onchange="uploadRestPhoto(event,${r.id})"></label>
+        <button class="form-btn ghost" style="font-size:9px;padding:2px 8px;color:var(--red);" onclick="deleteRestaurant(${r.id})">DEL</button>
+      </div>
+    </div>
+    ${r.photos&&r.photos.length?`<div class="rest-photos">${r.photos.map(p=>`<img class="rest-thumb" src="${p.url}" onclick="openLightbox('${p.url}',${p.id})" alt="${escapeHtml(p.caption || r.name)}" loading="lazy">`).join('')}</div>`:''}
+  </div>`).join('');
+}
+
+function toggleAddRest() {
+  const f = document.getElementById('addRestForm');
+  f.style.display = f.style.display==='none' ? 'block' : 'none';
+  f.classList.toggle('show');
+}
+
+async function submitRestaurant() {
+  const name = document.getElementById('restName').value.trim();
+  if (!name) { showToast('NAME REQUIRED'); return; }
+  if (!S.currentCity) return;
+  try {
+    await api('/api/restaurants', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+      name, city_id: S.currentCity.id,
+      address: document.getElementById('restAddress').value.trim() || null,
+      category: document.getElementById('restCategory').value || null,
+      rating: document.getElementById('restRating').value ? parseInt(document.getElementById('restRating').value) : null,
+      description: document.getElementById('restDesc').value.trim() || null,
+    })});
+    showToast('✓ SAVED!'); toggleAddRest();
+    ['restName','restAddress','restDesc'].forEach(id=>document.getElementById(id).value='');
+    ['restCategory','restRating'].forEach(id=>document.getElementById(id).value='');
+    openCityDetail(S.currentCity.id); loadStats();
+  } catch(e) { showToast(e.message || 'ERROR'); }
+}
+
+async function uploadRestPhoto(ev, rid) {
+  const f = ev.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file',f); fd.append('restaurant_id',rid);
+  if(S.currentCity) fd.append('city_id',S.currentCity.id);
+  try { await api('/api/photos',{method:'POST',body:fd}); showToast('✓ UPLOADED'); openCityDetail(S.currentCity.id); loadStats(); } catch(e) { showToast(e.message || 'UPLOAD ERROR'); }
+  ev.target.value='';
+}
+
+async function deleteRestaurant(id) {
+  if(!confirm('DELETE?'))return;
+  try { await api(`/api/restaurants/${id}`,{method:'DELETE'}); showToast('DELETED'); openCityDetail(S.currentCity.id); loadStats(); } catch(e) { showToast('ERROR'); }
+}
+
+function renderPhotos(photos) {
+  const el = document.getElementById('photoGrid');
+  if (!photos.length) { el.innerHTML=''; return; }
+  el.innerHTML = photos.map(p => `<div class="photo-card animate-in" onclick="openLightbox('${p.url}',${p.id})">
+    <img src="${p.url}" alt="${escapeHtml(p.caption || '城市照片')}" loading="lazy">
+    ${p.caption?`<div class="photo-caption">${escapeHtml(p.caption)}</div>`:''}
+    <button class="photo-delete" onclick="event.stopPropagation();deletePhoto(${p.id})">✕</button>
+  </div>`).join('');
+}
+
+async function handleFileSelect(ev) {
+  const files=ev.target.files; if(!files.length||!S.currentCity) return;
+  let uploaded=0;
+  for(const f of files){const fd=new FormData();fd.append('file',f);fd.append('city_id',S.currentCity.id);try{await api('/api/photos',{method:'POST',body:fd});uploaded++;}catch(e){showToast(e.message || 'UPLOAD ERROR');}}
+  ev.target.value=''; if(uploaded)showToast(`✓ ${uploaded} UPLOADED`); openCityDetail(S.currentCity.id); loadStats();
+}
+
+async function deletePhoto(id) {
+  if(!confirm('DELETE?'))return;
+  try{
+    await api(`/api/photos/${id}`,{method:'DELETE'}); showToast('DELETED'); closeLightbox();
+    if(S.currentCity) await openCityDetail(S.currentCity.id);
+    else if(document.getElementById('tab-photos').style.display!=='none') await loadAllPhotos();
+    loadStats();
+  }catch(e){showToast(e.message || 'ERROR');}
+}
+
+function initDragDrop() {
+  const u=document.getElementById('photoUpload');
+  ['dragenter','dragover'].forEach(e=>u.addEventListener(e,ev=>{ev.preventDefault();u.classList.add('dragover');}));
+  ['dragleave','drop'].forEach(e=>u.addEventListener(e,ev=>{ev.preventDefault();u.classList.remove('dragover');}));
+  u.addEventListener('drop',async ev=>{if(!S.currentCity)return;for(const f of ev.dataTransfer.files){if(f.type.startsWith('image/')){const fd=new FormData();fd.append('file',f);fd.append('city_id',S.currentCity.id);try{await api('/api/photos',{method:'POST',body:fd});}catch(e){showToast(e.message || 'UPLOAD ERROR');}}}if(S.currentCity)openCityDetail(S.currentCity.id);loadStats();});
+}
+
+function openLightbox(url, photoId=null){
+  S.lightboxPhotoId=photoId; document.getElementById('lightboxImg').src=url;
+  document.getElementById('lightboxDelete').classList.toggle('show', Boolean(photoId));
+  document.getElementById('lightbox').classList.add('show');
+}
+function closeLightbox(){document.getElementById('lightbox').classList.remove('show');S.lightboxPhotoId=null;document.getElementById('lightboxImg').src='';}
+function deleteLightboxPhoto(){if(S.lightboxPhotoId)deletePhoto(S.lightboxPhotoId);}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeLightbox();closeSidebar();}});
+
+function initTabs() {
+  document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => showTab(btn.dataset.tab)));
+}
+
+function showTab(tab) {
+  closeSidebar();
+  hideAllViews();
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll(`.tab-btn[data-tab="${tab}"]`).forEach(b=>b.classList.add('active'));
+  const p=document.getElementById(`tab-${tab}`);if(p){p.style.display='block';p.classList.add('active');}
+  if(tab==='cities') loadCityGrid();
+  if(tab==='photos') loadAllPhotos();
+  if(tab==='food') loadAllRestaurants();
+  if(tab==='overview') renderMap();
+}
+
+function showActiveTab() {
+  document.getElementById('tabNav').style.display='flex';
+  const a=document.querySelector('.tab-btn.active');
+  if(a){const p=document.getElementById(`tab-${a.dataset.tab}`);if(p)p.style.display='block';}
+}
+
+function hideAllViews() {
+  document.getElementById('tabNav').style.display='none';
+  document.querySelectorAll('.tab-panel').forEach(p=>p.style.display='none');
+  document.getElementById('cityDetail').style.display='none';
+  document.getElementById('visitedView').style.display='none';
+}
+
+async function loadCityGrid() {
+  const g=document.getElementById('cityGrid'); g.innerHTML='<div class="loading">...</div>';
+  try { const cs=await api('/api/cities'); g.innerHTML=cs.map(c=>`<div class="city-card ${c.is_visited?'visited':''} animate-in" onclick="openCityDetail(${c.id})">${c.is_visited?'<div class="visit-badge">✓</div>':''}<div class="city-name">${escapeHtml(c.name)}</div><div class="city-info">${escapeHtml(c.province_name)} · ${c.spot_count}</div></div>`).join(''); }
+  catch(e){g.innerHTML='<div class="empty-state"><div class="text">ERROR</div></div>';}
+}
+
+async function loadAllPhotos() {
+  const g=document.getElementById('allPhotosGrid');
+  try { const ps=await api('/api/photos');
+    if(!ps.length){g.innerHTML='<div class="empty-state"><div class="icon">📷</div><div class="text">NO PICS YET</div></div>';return;}
+    g.innerHTML=ps.map(p=>`<div class="all-photo-card animate-in"><img src="${p.url}" onclick="openLightbox('${p.url}',${p.id})" alt="${escapeHtml(p.caption || p.restaurant_name || p.spot_name || p.city_name || '旅行照片')}" loading="lazy"><div class="photo-meta"><div class="location">${escapeHtml(p.restaurant_name||p.spot_name||p.city_name||'')}</div><div class="date">${p.uploaded_at?escapeHtml(p.uploaded_at.split('T')[0]):''}</div></div></div>`).join('');
+  } catch(e){g.innerHTML='<div class="empty-state"><div class="text">ERROR</div></div>';}
+}
+
+async function loadAllRestaurants() {
+  const el=document.getElementById('foodList'); el.innerHTML='<div class="loading">...</div>';
+  try {
+    const rs=await api('/api/restaurants');
+    if(!rs.length){el.innerHTML='<div class="empty-state"><div class="icon">🍜</div><div class="text">NO FOOD YET</div></div>';return;}
+    el.innerHTML=rs.map(r=>`<div class="rest-card animate-in" style="cursor:pointer" onclick="openCityDetail(${r.city_id})">
+      <div class="rest-top"><div class="rest-info"><div class="rest-name">${escapeHtml(r.name)}</div>
+        <div class="rest-meta">${r.category?`<span class="rest-cat">${escapeHtml(r.category)}</span>`:''}${r.rating?`<span class="rest-stars">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</span>`:''}<span>${escapeHtml(r.city_name)}</span></div>
+        ${r.description?`<div class="rest-desc">${escapeHtml(r.description)}</div>`:''}</div></div>
+      ${r.photos&&r.photos.length?`<div class="rest-photos">${r.photos.map(p=>`<img class="rest-thumb" src="${p.url}" onclick="event.stopPropagation();openLightbox('${p.url}',${p.id})" alt="${escapeHtml(p.caption || r.name)}" loading="lazy">`).join('')}</div>`:''}
+    </div>`).join('');
+  } catch(e){el.innerHTML='<div class="empty-state"><div class="text">ERROR</div></div>';}
+}
+
+async function showVisitedCities() {
+  hideAllViews(); const v=document.getElementById('visitedView'); v.style.display='block';
+  document.getElementById('visitedTitle').textContent='VISITED CITIES';
+  const el=document.getElementById('visitedList'); el.innerHTML='<div class="loading">...</div>';
+  try { const cs=await api('/api/cities?visited=true');
+    if(!cs.length){el.innerHTML='<div class="empty-state"><div class="text">NONE YET</div></div>';return;}
+    el.innerHTML=cs.map(c=>`<div class="visited-item" onclick="openCityDetail(${c.id})"><span class="vi-name">${escapeHtml(c.name)}</span><span class="vi-meta">${escapeHtml(c.province_name)}</span></div>`).join('');
+  } catch(e){el.innerHTML='<div class="empty-state"><div class="text">ERROR</div></div>';}
+}
+
+async function showVisitedSpots() {
+  hideAllViews(); const v=document.getElementById('visitedView'); v.style.display='block';
+  document.getElementById('visitedTitle').textContent='VISITED SPOTS';
+  const el=document.getElementById('visitedList'); el.innerHTML='<div class="loading">...</div>';
+  try { const ss=await api('/api/spots?visited=true');
+    if(!ss.length){el.innerHTML='<div class="empty-state"><div class="text">NONE YET</div></div>';return;}
+    el.innerHTML=ss.map(s=>`<div class="visited-item" onclick="openCityDetail(${s.city_id})"><span class="vi-name">${escapeHtml(s.name)}</span><span class="vi-meta">${escapeHtml(s.city_name)} · ${escapeHtml(s.level)}</span></div>`).join('');
+  } catch(e){el.innerHTML='<div class="empty-state"><div class="text">ERROR</div></div>';}
+}
+
+function showAllRestaurants() { showTab('food'); }
+function showAllPhotos() { showTab('photos'); }
+function closeVisitedView() {
+  document.getElementById('visitedView').style.display='none';
+  document.getElementById('tabNav').style.display='flex'; showActiveTab();
+}
+
+function initSearch() {
+  const i=document.getElementById('searchInput'), r=document.getElementById('searchResults'); let t;
+  i.addEventListener('input',()=>{clearTimeout(t);const q=i.value.trim();if(q.length<1){r.classList.remove('show');return;}t=setTimeout(()=>doSearch(q),300);});
+  i.addEventListener('blur',()=>setTimeout(()=>r.classList.remove('show'),200));
+}
+async function doSearch(q) {
+  const r=document.getElementById('searchResults');
+  try {
+    const [cs,ss,rs]=await Promise.all([api(`/api/cities?search=${encodeURIComponent(q)}`),api(`/api/spots?search=${encodeURIComponent(q)}`),api(`/api/restaurants?search=${encodeURIComponent(q)}`)]);
+    let h='';
+    cs.slice(0,4).forEach(c=>{h+=`<div class="search-result-item" onclick="openCityDetail(${c.id});document.getElementById('searchResults').classList.remove('show');"><span>${escapeHtml(c.name)}</span><span class="badge">${escapeHtml(c.province_name)}</span></div>`;});
+    ss.slice(0,5).forEach(s=>{h+=`<div class="search-result-item" onclick="openCityDetail(${s.city_id});document.getElementById('searchResults').classList.remove('show');"><span>${escapeHtml(s.name)}</span><span class="badge">${escapeHtml(s.city_name)}·${escapeHtml(s.level)}</span></div>`;});
+    rs.slice(0,3).forEach(x=>{h+=`<div class="search-result-item" onclick="openCityDetail(${x.city_id});document.getElementById('searchResults').classList.remove('show');"><span>🍜 ${escapeHtml(x.name)}</span><span class="badge">${escapeHtml(x.city_name)}</span></div>`;});
+    if(!h) h='<div class="search-result-item">NO RESULTS</div>';
+    r.innerHTML=h; r.classList.add('show');
+  } catch(e){r.classList.remove('show');}
+}
+
+let resizeTimer;
+window.addEventListener('resize',()=>{syncHeaderHeight();if(window.innerWidth>768)closeSidebar();clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{const o=document.getElementById('tab-overview');if(o&&o.style.display!=='none')renderMap();},300);});
+
+document.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
